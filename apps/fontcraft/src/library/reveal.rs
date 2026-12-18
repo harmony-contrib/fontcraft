@@ -1,6 +1,7 @@
 //! Showing a font file in the system's file manager with the file selected.
 
 use std::path::Path;
+#[cfg(not(target_env = "ohos"))]
 use std::process::Command;
 
 /// Shows a file in the system's file manager. The library holds one so tests can stand in for the
@@ -46,7 +47,7 @@ fn explorer_argument(path: &Path, roots: &[std::path::PathBuf]) -> String {
     if system_fonts { format!("\"{folder}\"") } else { format!("/select,\"{}\"", text(path)) }
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_os = "macos"), not(target_env = "ohos")))]
 fn reveal_with_system(path: &Path) {
     use std::process::Stdio;
     // The freedesktop file manager interface selects the file in Files, Dolphin, Nemo, Thunar
@@ -72,7 +73,7 @@ fn reveal_with_system(path: &Path) {
 }
 
 /// `path` as a `file://` URI, with the bytes outside the unreserved set percent-encoded.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_os = "macos"), not(target_env = "ohos")))]
 fn file_uri(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
     let mut uri = String::from("file://");
@@ -86,7 +87,12 @@ fn file_uri(path: &Path) -> String {
     uri
 }
 
-#[cfg(all(test, unix, not(target_os = "macos")))]
+/// On HarmonyOS, sandboxed apps do not spawn desktop `dbus-send` or `xdg-open` processes;
+/// embedders may supply a custom [`Revealer`] via [`crate::Services`].
+#[cfg(target_env = "ohos")]
+fn reveal_with_system(_path: &Path) {}
+
+#[cfg(all(test, unix, not(target_os = "macos"), not(target_env = "ohos")))]
 mod tests {
     use super::*;
 

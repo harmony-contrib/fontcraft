@@ -18,18 +18,32 @@ pub const AUTOMATIC: &str = "auto";
 pub struct Language {
     i18n: Arc<I18n>,
     choice: LanguageChoice,
+    fallback: Option<Lang>,
 }
 
 impl Language {
     /// The choice `stored` names (`[interface] language`); a code the catalogs don't have is
     /// Automatic.
+    #[cfg(test)]
     pub fn new(i18n: Arc<I18n>, stored: &str) -> Language {
-        let choice = choice_of(&i18n, stored).unwrap_or(LanguageChoice::Automatic);
-        Language { i18n, choice }
+        Self::new_with_fallback(i18n, stored, None)
     }
 
-    /// The language the choice means: the system's for Automatic.
+    /// Like [`Language::new`], using `fallback` (e.g. a host-reported BCP-47 locale on platforms
+    /// without POSIX `LANG`) when `stored` is Automatic.
+    pub fn new_with_fallback(i18n: Arc<I18n>, stored: &str, fallback: Option<&str>) -> Language {
+        let choice = choice_of(&i18n, stored).unwrap_or(LanguageChoice::Automatic);
+        let fallback_lang = fallback.and_then(|tag| resolve_tag(&i18n, tag));
+        Language { i18n, choice, fallback: fallback_lang }
+    }
+
+    /// The language the choice means: the host fallback or the system's for Automatic.
     pub fn lang(&self) -> Lang {
+        if self.choice == LanguageChoice::Automatic
+            && let Some(lang) = self.fallback
+        {
+            return lang;
+        }
         LanguageMenu::resolve(&self.choice, &self.i18n)
     }
 
@@ -89,6 +103,28 @@ impl Language {
 /// The command that chooses `code`: [`AUTOMATIC`] or a language code.
 pub fn command(code: &str) -> CommandRef {
     CommandRef::with_params(LANGUAGE_COMMAND, serde_json::json!({ "lang": code }))
+}
+
+/// Matches a host BCP-47 locale tag (`zh-CN`, `zh_Hans_CN`, `de-DE`) against `i18n`'s catalogs.
+fn resolve_tag(i18n: &I18n, tag: &str) -> Option<Lang> {
+    let normalized = tag.trim().replace('_', "-").to_ascii_lowercase();
+    if normalized.is_empty() {
+        return None;
+    }
+    if let Some(lang) = i18n.from_code(&normalized) {
+        return Some(lang);
+    }
+    let primary = normalized.split('-').next()?;
+    if primary == "zh" {
+        let traditional = normalized.contains("-hant") || normalized.contains("-tw") || normalized.contains("-hk") || normalized.contains("-mo");
+        let preferred = if traditional { ["zh-tw", "zh-hant", "zh-cn", "zh"] } else { ["zh-cn", "zh-hans", "zh", "zh-tw"] };
+        for code in preferred {
+            if let Some(lang) = i18n.from_code(code) {
+                return Some(lang);
+            }
+        }
+    }
+    i18n.from_code(primary)
 }
 
 /// The choice `stored` names, with the catalogs' spelling of its code; `None` for a code they

@@ -41,15 +41,15 @@ pub struct Setup {
 impl Setup {
     /// The backend of this system with its ledger in the app's data folder; the `Disabled`
     /// backend when the settings keep nothing (`place` is `Nowhere`) or there is no data folder.
-    pub fn for_app(place: &DataPlace) -> Setup {
-        let dir = match place {
-            DataPlace::Nowhere => None,
-            DataPlace::At { .. } => paths::data_dir(prefs::SETTINGS_ID).map(|dir| dir.join(craft_font_activation::FOLDER)),
+    /// Uses host-provided `data_dir`, shared `installed` catalog, and `env` when supplied.
+    pub fn for_app_with(place: &DataPlace, data_dir: Option<&Path>, installed: Arc<Catalog>, env: FontEnv) -> Setup {
+        let dir = match (place, data_dir) {
+            (DataPlace::Nowhere, _) => None,
+            (DataPlace::At { .. }, Some(base)) => Some(base.join(craft_font_activation::FOLDER)),
+            (DataPlace::At { .. }, None) => paths::data_dir(prefs::SETTINGS_ID).map(|dir| dir.join(craft_font_activation::FOLDER)),
         };
-        let env = FontEnv::from_process();
         let store = OsFontFolder::for_env(&env).ok().map(|folder| folder.dir().to_path_buf());
         let places = Places::for_env(&env, store);
-        let installed = Arc::clone(Catalog::global());
         let store_dir = font_store_dir(&env);
         let Some(dir) = dir else { return Setup::disabled(places, installed, store_dir) };
         let (os, link_dir) = system_backend();
@@ -196,15 +196,21 @@ fn system_backend() -> (Box<dyn OsFonts>, Option<PathBuf>) {
 }
 
 /// This system's backend, and its folder of links in the user's fonts where it has one.
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android", target_env = "ohos"))))]
 fn system_backend() -> (Box<dyn OsFonts>, Option<PathBuf>) {
     let linux = craft_font_activation::backend::Linux::from_process();
     let link_dir = linux.folder().map(Path::to_path_buf);
     (Box::new(linux), link_dir)
 }
 
+/// HarmonyOS app sandboxes cannot install system-wide fontconfig links.
+#[cfg(target_env = "ohos")]
+fn system_backend() -> (Box<dyn OsFonts>, Option<PathBuf>) {
+    (Box::new(craft_font_activation::Ohos), None)
+}
+
 /// A system without a backend: activation says it is unsupported.
-#[cfg(not(any(target_os = "macos", windows, all(unix, not(any(target_os = "ios", target_os = "android"))))))]
+#[cfg(not(any(target_os = "macos", windows, target_env = "ohos", all(unix, not(any(target_os = "ios", target_os = "android"))))))]
 fn system_backend() -> (Box<dyn OsFonts>, Option<PathBuf>) {
     (Box::new(Disabled), None)
 }

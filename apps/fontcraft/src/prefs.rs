@@ -2,7 +2,7 @@
 //! features keep their own sections in it through the Host (the Fonts panel's is `fonts_panel`).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use craft::settings::paths::{self, Portable, Probe, Rule};
 use craft::settings::{Location, Settings, SettingsStore, SharedSettings};
@@ -602,7 +602,17 @@ impl Settings for Prefs {
 /// Opens the user's settings. Problems are logged; the store falls back to defaults, section by
 /// section, and never fails.
 pub fn open() -> SharedSettings<Prefs> {
-    let (store, report) = SettingsStore::<Prefs>::open(Location::Auto);
+    open_at(None)
+}
+
+/// Opens the user's settings under `data_dir` (`<data_dir>/config`) when provided by an embedding
+/// host, or at the platform's standard location when `None`.
+pub fn open_at(data_dir: Option<&Path>) -> SharedSettings<Prefs> {
+    let location = match data_dir {
+        Some(dir) => Location::Dir(dir.join("config")),
+        None => Location::Auto,
+    };
+    let (store, report) = SettingsStore::<Prefs>::open(location);
     if report.has_problems() {
         log::warn!("settings: {report:?}");
     }
@@ -624,6 +634,15 @@ pub enum DataPlace {
 /// keeps its own folders; otherwise it is the platform's data folder. The index cache is in the
 /// platform's cache folder. Isolated settings keep nothing.
 pub fn data_place() -> DataPlace {
+    data_place_at(None)
+}
+
+/// The library's data folder and index cache under `data_dir` when provided by an embedding host,
+/// or resolved through the standard platform rules when `None`.
+pub fn data_place_at(data_dir: Option<&Path>) -> DataPlace {
+    if let Some(dir) = data_dir {
+        return DataPlace::At { library: dir.join("library"), cache: Some(dir.join("cache").join("library-index.v1.bin")) };
+    }
     let resolved = paths::resolve(SETTINGS_ID, &Portable::DEFAULT, &Location::Auto, &Probe::default());
     let cache = paths::cache_dir(SETTINGS_ID).map(|dir| dir.join("library-index.v1.bin"));
     match (resolved.rule, resolved.dir) {

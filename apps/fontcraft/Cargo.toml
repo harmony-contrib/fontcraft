@@ -7,23 +7,28 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[lib]
+name = "fontcraft"
+path = "src/lib.rs"
+
 [[bin]]
 name = "fontcraft"
 path = "src/main.rs"
+
+[features]
+default = ["upstream-branding"]
+# Embeds upstream FontCraft app icons and defaults. Downstream hosts (such as HarmonyOS
+# packages) disable default features and supply their own `Branding` via `Services`.
+upstream-branding = []
 
 [lints]
 workspace = true
 
 [dependencies]
 craft = { workspace = true, features = [
-    "ui-app",
+    "ui",
     # COLR, sbix and CBDT glyphs draw in colour.
     "ui-color_fonts",
-    # The folder picker of Add Folder.
-    "dialogs",
-    # Installed fonts for characters the interface faces lack, such as language names in their
-    # own scripts in the language filter.
-    "ui-system_fonts",
     "font-manager",
     # The suite's font folder and the system's fonts, for activation's conflict checks.
     "font-catalog",
@@ -37,19 +42,18 @@ craft = { workspace = true, features = [
     # Specimen and glyph sheets: written as PDF with their fonts embedded, then printed through
     # the system's spooler or saved.
     "pdf-write-simple-text",
-    "print",
+    "platform",
     "settings",
     # The Tester tab's text, typed in the face: craft-text's editor.
     "text",
     "theme-store",
     "window",
 ] }
-# Screen reader support in the window.
-eframe = { workspace = true, features = ["accesskit"] }
-env_logger = { workspace = true }
 craft-font-activation = { path = "../../crates/activation" }
 craft-font-library = { path = "../../crates/library" }
 log = { workspace = true }
+# Decodes host-supplied PNG icons for the About dialog without requiring eframe.
+png = "0.18"
 serde = { workspace = true }
 # The record of the files moved to the Trash, which Undo puts back.
 serde_json = "1"
@@ -57,19 +61,36 @@ serde_json = "1"
 skrifa = { workspace = true }
 # The Unicode character names the Glyphs tab shows and searches.
 unicode_names2 = "4"
+# The Unicode blocks the glyph sheet groups its characters by (MIT).
+unicode-blocks = "0.1.11"
+
+# Desktop-only dependencies: eframe app runner, native rfd/zbus dialogs, CUPS/Windows print
+# spooler, desktop fontconfig system-font provider, and process list inspection.
+# Remember `target_os = "linux"` is true on OpenHarmony, so gate explicitly on `not(target_env = "ohos")`.
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+craft = { workspace = true, features = [
+    "ui-app",
+    # The folder picker of Add Folder.
+    "dialogs",
+    # Installed fonts for characters the interface faces lack, such as language names in their
+    # own scripts in the language filter.
+    "ui-system_fonts",
+    "print",
+] }
+# Screen reader support in the window.
+eframe = { workspace = true, features = ["accesskit"] }
+env_logger = { workspace = true }
 # Clean Font Caches: which apps are open, read from the system's process list in this process
 # (MIT; the version craft-platform pins).
 sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
-# The Unicode blocks the glyph sheet groups its characters by (MIT).
-unicode-blocks = "0.1.11"
 
 # Move to Trash: the file manager's call, which says where the file went in the Trash.
 [target.'cfg(target_os = "macos")'.dependencies]
 craft-font-os-macos-shim = { path = "../../crates/os-macos" }
 
 # Move to Trash: the Recycle Bin through IFileOperation on Windows, the freedesktop trash
-# elsewhere (MIT).
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+# elsewhere on desktop (MIT).
+[target.'cfg(all(not(target_os = "macos"), not(target_env = "ohos")))'.dependencies]
 trash = "5.4"
 
 # Start at sign-in: the value of the user's Run key.

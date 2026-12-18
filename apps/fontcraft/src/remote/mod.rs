@@ -13,6 +13,7 @@ pub(crate) mod samples;
 pub(crate) mod specimen;
 pub(crate) mod subsets;
 
+pub(crate) use app::ui_fonts;
 pub use app::{FontsCommand, FontsPanel, FontsPanelView, FontsPanelWords, Options, Tab, install_interface_fonts};
 
 #[cfg(test)]

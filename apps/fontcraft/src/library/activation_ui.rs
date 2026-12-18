@@ -41,6 +41,8 @@ pub struct State {
     /// The decision announced to the live region.
     announced: Option<u64>,
     summary: Summary,
+    /// On HarmonyOS, the informational unsupported-activation banner can be dismissed by the user.
+    unsupported_dismissed: bool,
     /// The settings window, which the Settings command opens.
     pub settings: crate::settings::SettingsWindow,
 }
@@ -212,7 +214,13 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
             .action(NoticeAction::command(LibraryCommand::RestoreActivationBackup))
             .show(ui);
     } else if let Some(why) = library.activation.refused(words) {
-        Notice::new(Tone::Warn, why).layout(NoticeLayout::Bar).show(ui);
+        if cfg!(target_env = "ohos") && matches!(&state.refused, Some(Refused::Unsupported(_))) {
+            if !library.activation_ui.unsupported_dismissed && Notice::new(Tone::Info, why).layout(NoticeLayout::Bar).dismiss().show(ui).dismissed {
+                library.activation_ui.unsupported_dismissed = true;
+            }
+        } else {
+            Notice::new(Tone::Warn, why).layout(NoticeLayout::Bar).show(ui);
+        }
     }
     if let Some(error) = &state.error {
         Notice::new(Tone::Bad, words.act_error.fill(&[("error", error)])).layout(NoticeLayout::Bar).show(ui);

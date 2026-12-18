@@ -320,6 +320,8 @@ struct StatesKey {
     /// A family to print, and a print or a save under way.
     printable: bool,
     printing: bool,
+    /// Whether "Show in Folder" is available on this platform/host.
+    reveal_supported: bool,
 }
 
 /// What the comparison commands' states were made from.
@@ -404,6 +406,7 @@ impl Commands {
             undo_trash: library.trash.undoable(),
             printable: library.shown_lead().is_some(),
             printing: library.printing.busy(),
+            reveal_supported: library.can_reveal(),
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -429,7 +432,7 @@ impl Commands {
             states.set(LibraryCommand::SaveSearch, writable(&words.smart_read_only).enabled(key.writable && key.searching));
             states.set(LibraryCommand::RenamePlace, CommandState::new().enabled(key.renamable && key.writable));
             states.set(LibraryCommand::CopyFamilyName, CommandState::new().enabled(key.selected));
-            states.set(LibraryCommand::RevealFile, CommandState::new().enabled(key.selected));
+            states.set(LibraryCommand::RevealFile, CommandState::new().enabled(key.selected && key.reveal_supported));
             // While comparing, the details pane shows the comparison and Escape leaves compare mode.
             states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown && !key.compare.comparing && !key.region_over));
             for command in [LibraryCommand::NextDetailsTab, LibraryCommand::PreviousDetailsTab] {
@@ -485,11 +488,21 @@ impl Commands {
             for command in [LibraryCommand::ExportCollection, LibraryCommand::ExportWebKit] {
                 states.set(command, CommandState::new().enabled(key.collection && !key.exporting));
             }
-            let trash = match (key.selected, key.trashable) {
-                (true, false) => CommandState::new().enabled(false).hint(words.trash_unmovable.as_str()),
-                (selected, _) => CommandState::new().enabled(selected && key.in_library),
+            let trash = if cfg!(target_env = "ohos") {
+                CommandState::new().enabled(false).hint("Moving files to Trash is not supported on HarmonyOS")
+            } else {
+                match (key.selected, key.trashable) {
+                    (true, false) => CommandState::new().enabled(false).hint(words.trash_unmovable.as_str()),
+                    (selected, _) => CommandState::new().enabled(selected && key.in_library),
+                }
             };
             states.set(LibraryCommand::MoveToTrash, trash);
+            if cfg!(target_env = "ohos") {
+                states.set(
+                    LibraryCommand::CleanFontCaches,
+                    CommandState::new().enabled(false).hint("Cleaning desktop app font caches is not available on HarmonyOS"),
+                );
+            }
             states.set(LibraryCommand::ResolveDuplicates, CommandState::new().enabled(key.duplicated));
             states.set(LibraryCommand::UntickDuplicateCopies, CommandState::new().enabled(key.ticked_copies));
             let delete = match &key.keep_one {

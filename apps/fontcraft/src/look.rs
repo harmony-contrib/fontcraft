@@ -2,6 +2,7 @@
 //! (`selection.json` of the suite folder), followed while the app runs. The app writes it only
 //! through the Appearance page of the settings; fields nobody chose show the app's defaults.
 
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 use craft::egui::Context;
@@ -63,11 +64,16 @@ pub struct SuiteLook {
 }
 
 impl SuiteLook {
-    /// Follows the suite folder on a worker thread, which repaints `ctx` when the selection changes.
-    pub fn open(ctx: &Context) -> Self {
+    /// Follows `<data_dir>/themes` when `data_dir` is provided by an embedding host, or the shared
+    /// desktop suite theme folder when `None`.
+    pub fn open_at(ctx: &Context, data_dir: Option<&Path>) -> Self {
         let wake = ctx.clone();
         let options = StoreOptions::new(format!("fontcraft {}", env!("CARGO_PKG_VERSION")));
-        let watch = SuiteWatch::open(&SuiteDir::resolve(false), options, move || wake.request_repaint());
+        let dir = match data_dir {
+            Some(base) => SuiteDir::at(base.join("themes")),
+            None => SuiteDir::resolve(false),
+        };
+        let watch = SuiteWatch::open(&dir, options, move || wake.request_repaint());
         SuiteLook { client: SuiteClient::new(watch), defaults: defaults(), built_for: None, root: RootEnv::new() }
     }
 

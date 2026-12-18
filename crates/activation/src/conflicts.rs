@@ -49,8 +49,8 @@ impl Places {
         let shipped = match env.os {
             Os::MacOs => vec![env.root.join("System/Library/Fonts"), env.root.join("System/Library/AssetsV2")],
             Os::Windows => env.windir.iter().map(|w| w.join("Fonts")).collect(),
-            // The distribution's folders; `/usr/local/share/fonts` and the user's folders are not shipped.
-            Os::Unix => vec![env.root.join("usr/share/fonts"), env.root.join("usr/X11R6/lib/X11/fonts")],
+            // The distribution's folders (plus HarmonyOS's `/system/fonts`); `/usr/local/share/fonts` and the user's folders are not shipped.
+            Os::Unix => vec![env.root.join("usr/share/fonts"), env.root.join("usr/X11R6/lib/X11/fonts"), env.root.join("system/fonts")],
             Os::Haiku | Os::None => Vec::new(),
         };
         Places { os: env.os, shipped, store }
@@ -83,9 +83,17 @@ impl Places {
 }
 
 /// The system's catalog of installed fonts, with the platform's font service asked too. Its first
-/// scan runs on first use.
+/// scan runs on first use. On HarmonyOS (`/system/fonts`), scans the OS font directory directly
+/// without querying desktop fontconfig.
 pub fn system_catalog() -> Catalog {
-    Catalog::new(FontEnv::from_process()).with_font_service(true)
+    #[cfg(target_env = "ohos")]
+    {
+        Catalog::new(FontEnv::from_process()).with_font_service(false).with_lister(std::sync::Arc::new(|| vec![PathBuf::from("/system/fonts")]))
+    }
+    #[cfg(not(target_env = "ohos"))]
+    {
+        Catalog::new(FontEnv::from_process()).with_font_service(true)
+    }
 }
 
 /// What makes two paths one file, through links and bind mounts. Off Unix, the canonical path:

@@ -55,10 +55,12 @@ use craft_font_library::{
     Request, Snapshot, Source, Status, View,
 };
 
+use craft::font_catalog::{Catalog, FontEnv};
 use craft::ui::dialog::{DialogHost, DialogResult, StandardPrompt};
-use craft::ui::patterns::form_dialogs::{AboutInfo, Credits, HostedAbout};
+use craft::ui::patterns::form_dialogs::{AboutInfo, AboutLicense, Credits, HostedAbout};
 use craft::ui::runtime::env::{Label, RootEnv, WheelSpeed};
 
+use crate::app::Branding;
 use crate::prefs::{self, DataPlace, Filters, LibraryView, Prefs};
 use crate::words::LibraryWords;
 use folders::FolderNode;
@@ -276,6 +278,10 @@ pub struct Library {
     room: layout::Room,
     /// Shows font files in the system's file manager.
     revealer: Arc<dyn reveal::Revealer>,
+    /// Whether the host explicitly supplied a custom revealer (used to gate RevealFile on OHOS).
+    has_custom_revealer: bool,
+    /// Product branding shown in the About dialog.
+    branding: Branding,
     /// The export running and the last one's outcome.
     pub(crate) exports: export::Exports,
     /// The files on their way to the system's Trash.
@@ -293,12 +299,21 @@ pub struct Library {
 }
 
 impl Library {
-    /// Opens the user's data and starts the library service over its folders; the service wakes
-    /// `ctx` when it has something new. `language` decides how search folds text; `settings` are
-    /// the app's.
-    pub fn new(ctx: &Context, language: &str, settings: SharedSettings<Prefs>) -> Self {
-        let place = prefs::data_place();
-        let setup = activation::Setup::for_app(&place);
+    /// Opens the user's library with host-supplied sandbox directory, shared font catalog,
+    /// branding, and optional file revealer.
+    #[expect(clippy::too_many_arguments, reason = "internal host-wiring constructor forwarding explicit services")]
+    pub fn new_with_services(
+        ctx: &Context,
+        language: &str,
+        settings: SharedSettings<Prefs>,
+        data_dir: Option<&Path>,
+        catalog: Arc<Catalog>,
+        env: FontEnv,
+        branding: Branding,
+        revealer: Option<Arc<dyn reveal::Revealer>>,
+    ) -> Self {
+        let place = prefs::data_place_at(data_dir);
+        let setup = activation::Setup::for_app_with(&place, data_dir, catalog, env);
         let (marks, cache, record, imports) = match place {
             DataPlace::Nowhere => (MarksStore::in_memory(), None, None, None),
             DataPlace::At { library, cache } => {
@@ -308,6 +323,10 @@ impl Library {
             }
         };
         let mut opened = Library::with_marks(ctx, language, marks, cache, setup, settings);
+        opened.branding = branding;
+        if let Some(revealer) = revealer {
+            opened.set_revealer(revealer);
+        }
         if let Some(file) = record {
             opened.trash.keep_record(file);
         }
@@ -399,6 +418,8 @@ impl Library {
             glyphs,
             room: layout::Room::default(),
             revealer: Arc::new(reveal::SystemRevealer),
+            has_custom_revealer: false,
+            branding: Branding::upstream(),
             exports: export::Exports::default(),
             trash: trash::State::new(Arc::new(trash::SystemTrash)),
             copies: copies::State::default(),
@@ -410,9 +431,14 @@ impl Library {
     }
 
     /// Shows font files with `revealer` in place of the system's file manager.
-    #[cfg(test)]
     pub(crate) fn set_revealer(&mut self, revealer: Arc<dyn reveal::Revealer>) {
         self.revealer = revealer;
+        self.has_custom_revealer = true;
+    }
+
+    /// Whether "Show in Folder" is available on this platform or through a host-provided revealer.
+    pub(crate) fn can_reveal(&self) -> bool {
+        !cfg!(target_env = "ohos") || self.has_custom_revealer
     }
 
     /// The file `Show in Folder` opens for the family `key`: the file of the face its sample is
@@ -693,9 +719,16 @@ impl Library {
                 Action::Dismiss => self.problem = None,
                 Action::Marks(request) => marks_ui::run(self, dialogs, words, cancel, format, request),
                 Action::About => {
-                    let info = AboutInfo::new(crate::NAME, words.about_blurb.clone(), env!("CARGO_PKG_VERSION"));
+                    let mut info = AboutInfo::new(self.branding.name, words.about_blurb.clone(), env!("CARGO_PKG_VERSION"));
+                    if !self.branding.attribution.is_empty() {
+                        info = info.built_with(self.branding.attribution);
+                    }
+                    if let Some(icon) = crate::app::decode_png_icon(self.branding.icon_png) {
+                        info = info.icon(icon);
+                    }
                     // An About dialog that is open already stays as it is.
-                    let _ = dialogs.open_unless_open(HostedAbout::new(info, Credits::new(Vec::new(), Vec::new(), 0)));
+                    let about = HostedAbout::new(info, Credits::new(Vec::new(), Vec::new(), 0)).licenses(packaged_licenses()).open_links(true);
+                    let _ = dialogs.open_unless_open(about);
                 }
                 Action::CopyText(text) => glyphs::copy(&self.repaint, words, &text),
                 Action::Reveal(path) if path.is_file() => self.revealer.reveal(&path),
@@ -1030,6 +1063,16 @@ impl Library {
     pub fn folder_tree(&self) -> &[FolderNode] {
         &self.tree.2
     }
+}
+
+/// Upstream FontCraft license and attribution texts displayed in the About dialog's Licenses tab.
+fn packaged_licenses() -> Vec<AboutLicense> {
+    vec![
+        AboutLicense::new("MIT License", include_str!("../../../../LICENSE-MIT")),
+        AboutLicense::new("Apache License 2.0", include_str!("../../../../LICENSE-APACHE")),
+        AboutLicense::new("Notice", include_str!("../../../../NOTICE")),
+        AboutLicense::new("Attribution", include_str!("../../../../ATTRIBUTION.md")),
+    ]
 }
 
 /// The library folders in the user's order.

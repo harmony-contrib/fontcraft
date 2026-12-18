@@ -1,12 +1,15 @@
 //! The font browser: the Fonts panel (`remote`) over the installed fonts and the suite's font store.
 
+use std::path::Path;
+#[cfg(any(target_env = "ohos", test))]
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use craft::egui::{Context, Ui};
-use craft::font_manager::Catalog;
 use craft::font_manager::craft_font_catalog::Watch;
 use craft::font_manager::store::{Installer, NoStore, StoreError, SuiteStore};
+use craft::font_manager::{Catalog, FontEnv};
 use craft::font_store::{Family as IndexFamily, Index, Network};
 use craft_font_library::traits::script_codes;
 use craft_font_library::{Category, ClassHints, FamilyKey};
@@ -22,6 +25,40 @@ const CATALOG_WATCH: Duration = Duration::from_secs(2);
 /// The suite's font mirror: the preview service while neither `CRAFT_FONT_PREVIEW_URL` nor the
 /// user's setting names one. Never saved.
 const SUITE_FONT_MIRROR: &str = "https://fonts.artcraft.build";
+
+/// HarmonyOS system font directories scanned into the catalog as `Source::System`.
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn ohos_system_font_dirs() -> Vec<PathBuf> {
+    vec![PathBuf::from("/system/fonts")]
+}
+
+/// Builds the shared font [`Catalog`] and [`FontEnv`] for the app.
+///
+/// - When `data_dir` is supplied (e.g. an OpenHarmony app sandbox directory), redirects the font
+///   store (`<data_dir>/font-store`) and XDG data home inside it so downloadable Google Fonts /
+///   Noto collections work without relying on desktop `HOME`/`XDG_*` variables.
+/// - On `target_env = "ohos"`, scans HarmonyOS's `/system/fonts` directory cleanly as system
+///   fonts (`Source::System`) without invoking desktop fontconfig.
+pub(crate) fn build_catalog(data_dir: Option<&Path>) -> (Arc<Catalog>, FontEnv) {
+    let mut env = FontEnv::from_process();
+    if let Some(dir) = data_dir {
+        let store = dir.join("font-store");
+        let _ = std::fs::create_dir_all(&store);
+        env.font_store = Some(store);
+        if env.xdg_data_home.is_none() {
+            env.xdg_data_home = Some(dir.join("data"));
+        }
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        let catalog = Arc::new(Catalog::new(env.clone()).with_font_service(false).with_lister(Arc::new(ohos_system_font_dirs)));
+        (catalog, env)
+    }
+    #[cfg(not(target_env = "ohos"))]
+    {
+        if data_dir.is_some() { (Arc::new(Catalog::new(env.clone()).with_font_service(true)), env) } else { (Arc::clone(Catalog::global()), env) }
+    }
+}
 
 /// The Fonts panel and what it reads.
 pub struct FontsView {
@@ -40,13 +77,9 @@ pub struct FontsView {
 }
 
 impl FontsView {
-    /// The panel over the process's font catalog and the user's font store, with the catalogue
-    /// filtered to the interface language `language`. Font downloads are allowed until the user
-    /// turns them off in the store's shared setting; previews and installs use the preview service
-    /// craft-font-store finds configured (its environment variable or the user's setting), else the
-    /// suite's mirror.
-    pub fn new(ctx: &Context, language: &str) -> Self {
-        let catalog = Arc::clone(Catalog::global());
+    /// The panel over the shared `catalog` and the user's font store, with the catalogue filtered
+    /// to the interface language `language`.
+    pub fn new_with_catalog(ctx: &Context, language: &str, catalog: Arc<Catalog>) -> Self {
         catalog.scan_in_background();
         let installer: Arc<dyn Installer> = match SuiteStore::for_user(Arc::clone(&catalog)) {
             Some(store) => Arc::new(store.with_default_preview_service(SUITE_FONT_MIRROR).with_default_network(Network::On)),

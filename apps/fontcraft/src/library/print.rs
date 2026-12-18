@@ -10,18 +10,27 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+#[cfg(target_env = "ohos")]
+use craft::egui::{Context, FontFamily};
+#[cfg(not(target_env = "ohos"))]
 use craft::egui::{Context, FontFamily, pos2, vec2};
 use craft::host::{Host, PickId, PickRequest, Picked};
 use craft::i18n::{DateStyle, DateTime, Format, TimeZone};
+#[cfg(not(target_env = "ohos"))]
 use craft::print::ui::{
     Destination, Duplex, HostedPrint, PrintAnswer, PrintFinish, PrintLayout, PrintSection, PrintSheet, Printer, SheetPage, State,
 };
 use craft::theme::variant::Tone;
 use craft::ui::contract::{Politeness, Show as _, announce};
-use craft::ui::dialog::{DialogHost, DialogResult};
+use craft::ui::dialog::DialogHost;
+#[cfg(not(target_env = "ohos"))]
+use craft::ui::dialog::DialogResult;
 use craft::ui::notices::{Notice, NoticeLayout};
+#[cfg(not(target_env = "ohos"))]
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, PagerStep, PanePager, Param, ParamKind};
-use craft::ui::runtime::env::{Env, Label};
+use craft::ui::runtime::env::Env;
+#[cfg(not(target_env = "ohos"))]
+use craft::ui::runtime::env::Label;
 use craft::ui::style::StyleCx;
 use craft_font_library::{FaceId, FamilyKey};
 
@@ -32,9 +41,13 @@ use sheets::{Content, FaceData, Failure, GlyphLook, Paper, Sheet, Written};
 /// The purpose the save picker remembers its last folder under.
 const SAVE_PURPOSE: &str = "print-pdf";
 /// The dialog's keys of the styles and the paper choices.
+#[cfg(not(target_env = "ohos"))]
 const STYLES: &str = "styles";
+#[cfg(not(target_env = "ohos"))]
 const PAPER: &str = "paper";
+#[cfg(not(target_env = "ohos"))]
 const EVERY: &str = "every";
+#[cfg(not(target_env = "ohos"))]
 const THIS: &str = "this";
 
 /// What a sheet shows.
@@ -100,6 +113,7 @@ pub struct Choices {
 }
 
 /// Lists the printers; tests replace the system's spooler.
+#[cfg(not(target_env = "ohos"))]
 pub type Discover = Arc<dyn Fn() -> Vec<Printer> + Send + Sync>;
 
 /// What a print or a save did.
@@ -123,6 +137,7 @@ pub enum Fail {
 /// Where the pages went.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Done {
+    #[cfg_attr(target_env = "ohos", expect(dead_code, reason = "OHOS prints by saving specimen/glyph sheets as PDF"))]
     Printed(String),
     Saved(PathBuf),
 }
@@ -131,31 +146,37 @@ pub enum Done {
 #[derive(Default)]
 pub(crate) struct Printing {
     /// The sheet the open dialog prints.
+    #[cfg(not(target_env = "ohos"))]
     open: Option<Request>,
     /// The page the preview shows, from 0.
+    #[cfg(not(target_env = "ohos"))]
     page: usize,
     /// The preview's choices, and its page count once laid out.
+    #[cfg(not(target_env = "ohos"))]
     preview: Option<(Choices, Option<Result<usize, Failure>>)>,
+    #[cfg(not(target_env = "ohos"))]
     previewing: Option<Receiver<Result<usize, Failure>>>,
     /// The printer list being read.
+    #[cfg(not(target_env = "ohos"))]
     discovering: bool,
     /// The save picker's question, and what it saves.
     pick: Option<(PickId, Request, Choices)>,
     running: Option<Receiver<Outcome>>,
     /// The last print's or save's outcome, until the user dismisses it.
     pub(crate) outcome: Option<Outcome>,
+    #[cfg(not(target_env = "ohos"))]
     discover: Option<Discover>,
 }
 
 impl Printing {
     /// Lists printers with `discover` in place of the system's spooler.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_env = "ohos")))]
     pub(crate) fn set_discover(&mut self, discover: Discover) {
         self.discover = Some(discover);
     }
 
     /// The sheet the open dialog prints.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_env = "ohos")))]
     pub(crate) fn open_request(&self) -> Option<Request> {
         self.open.clone()
     }
@@ -258,7 +279,13 @@ fn failure_text(failure: &Failure, words: &LibraryWords) -> String {
 /// Carries out `ask` for [`Library::act`].
 pub(super) fn carry_out(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords, ask: Ask) {
     match ask {
+        #[cfg(not(target_env = "ohos"))]
         Ask::Open { kind, family, face } => open(library, host, dialogs, words, kind, &family, face),
+        #[cfg(target_env = "ohos")]
+        Ask::Open { kind, family, face } => {
+            let _ = dialogs;
+            save_as(library, host, words, kind, &family, face);
+        }
         Ask::SaveAs { kind, family, face } => save_as(library, host, words, kind, &family, face),
         Ask::Save { request, choices, into } => start(library, host, words, request, choices, Target::File(into), JobSettings::default()),
     }
@@ -287,6 +314,7 @@ fn ask_where(library: &mut Library, host: &Host, words: &LibraryWords, request: 
     }
 }
 
+#[cfg(not(target_env = "ohos"))]
 fn open(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords, kind: Kind, family: &FamilyKey, face: Option<FaceId>) {
     if dialogs.get::<HostedPrint>().is_some() {
         return;
@@ -321,6 +349,7 @@ fn open(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &Li
 }
 
 /// The choices in the dialog's `fields`.
+#[cfg(not(target_env = "ohos"))]
 fn choices_of(fields: &DialogFields) -> Choices {
     Choices { paper: fields.text(PAPER).and_then(Paper::from_key).unwrap_or_default(), every_style: fields.text(STYLES) == Some(EVERY) }
 }
@@ -328,11 +357,14 @@ fn choices_of(fields: &DialogFields) -> Choices {
 /// Serves the open dialog and reads the answers of the save picker and the job; each frame, from
 /// [`Library::act`].
 pub(super) fn pump(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords) {
+    #[cfg(not(target_env = "ohos"))]
     match dialogs.take::<HostedPrint>() {
         Some(DialogResult::Ok(answer)) => finish(library, host, words, answer),
         Some(_) => library.printing.open = None,
         None => serve(library, host, dialogs, words),
     }
+    #[cfg(target_env = "ohos")]
+    let _ = dialogs;
     if let Some((id, _, _)) = &library.printing.pick
         && let Some(picked) = host.files().take_answer(*id)
         && let Some((_, request, choices)) = library.printing.pick.take()
@@ -365,6 +397,7 @@ pub(super) fn pump(library: &mut Library, host: &Host, dialogs: &mut DialogHost,
 }
 
 /// Lists the printers when the dialog asks, lays out the pages for its choices and shows them.
+#[cfg(not(target_env = "ohos"))]
 fn serve(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords) {
     let Some(dialog) = dialogs.get_mut::<HostedPrint>() else { return };
     let Some(request) = library.printing.open.clone() else { return };
@@ -467,6 +500,7 @@ fn serve(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &L
 
 /// Where a job's pages go.
 enum Target {
+    #[cfg(not(target_env = "ohos"))]
     Printer(String),
     File(PathBuf),
 }
@@ -474,13 +508,18 @@ enum Target {
 /// The print queue's settings of a job.
 #[derive(Default)]
 struct JobSettings {
+    #[cfg(not(target_env = "ohos"))]
     copies: u32,
+    #[cfg(not(target_env = "ohos"))]
     collate: bool,
+    #[cfg(not(target_env = "ohos"))]
     duplex: Option<craft::print::Duplex>,
+    #[cfg(not(target_env = "ohos"))]
     grayscale: bool,
 }
 
 /// Prints the dialog's sheet, or asks where to save it.
+#[cfg(not(target_env = "ohos"))]
 fn finish(library: &mut Library, host: &Host, words: &LibraryWords, answer: PrintAnswer) {
     let Some(request) = library.printing.open.take() else { return };
     if answer.finish != PrintFinish::Print {
@@ -519,8 +558,12 @@ fn start(library: &mut Library, host: &Host, words: &LibraryWords, request: Requ
     if library.printing.running.is_some() {
         return;
     }
+    #[cfg(target_env = "ohos")]
+    let _ = job;
     let (tx, rx) = channel();
     let (label, words, language, wake) = (label_face(&library.repaint), words.clone(), host.language_code().to_owned(), library.repaint.clone());
+    #[cfg(target_env = "ohos")]
+    let host_for_write = host.clone();
     host.jobs().spawn(
         "print",
         Box::new(move || {
@@ -528,7 +571,15 @@ fn start(library: &mut Library, host: &Host, words: &LibraryWords, request: Requ
                 Err(failure) => Outcome { pages: 0, done: Err(Fail::Sheet(failure_text(&failure, &words))) },
                 Ok(written) => {
                     let done = match target {
+                        #[cfg(not(target_env = "ohos"))]
                         Target::File(into) => std::fs::write(&into, &written.pdf).map(|()| Done::Saved(into)).map_err(|e| Fail::Save(e.to_string())),
+                        #[cfg(target_env = "ohos")]
+                        Target::File(into) => host_for_write
+                            .files()
+                            .write(&into, &written.pdf, craft::host::WriteIntent::SaveAs)
+                            .map(|_| Done::Saved(into))
+                            .map_err(|e| Fail::Save(e.to_string())),
+                        #[cfg(not(target_env = "ohos"))]
                         Target::Printer(name) => {
                             let queue = craft::print::Job {
                                 printer: (!name.is_empty()).then(|| name.clone()),

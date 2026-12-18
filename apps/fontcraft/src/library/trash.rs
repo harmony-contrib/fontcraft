@@ -66,8 +66,17 @@ impl Trasher for SystemTrash {
     }
 }
 
+/// On HarmonyOS, sandboxed apps do not have a desktop Trash daemon.
+#[cfg(target_env = "ohos")]
+impl Trasher for SystemTrash {
+    fn trash(&self, paths: &[PathBuf]) -> Vec<Result<Option<Trashed>, String>> {
+        let message = "Moving files to Trash is not supported in HarmonyOS app sandboxes";
+        paths.iter().map(|_| Err(message.to_owned())).collect()
+    }
+}
+
 /// Elsewhere the trash is listed before and after the move: its new items are the moved files.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_env = "ohos")))]
 impl Trasher for SystemTrash {
     fn trash(&self, paths: &[PathBuf]) -> Vec<Result<Option<Trashed>, String>> {
         let listed = || ::trash::os_limited::list().inspect_err(|e| log::warn!("listing the trash: {e}")).ok();
@@ -96,7 +105,7 @@ impl Trasher for SystemTrash {
 }
 
 /// `path` with its folder resolved, as the trash records it.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_env = "ohos")))]
 fn resolved(path: &Path) -> PathBuf {
     match (path.parent().and_then(|folder| folder.canonicalize().ok()), path.file_name()) {
         (Some(folder), Some(name)) => folder.join(name),
@@ -105,7 +114,7 @@ fn resolved(path: &Path) -> PathBuf {
 }
 
 /// `path` as text to compare: without Windows' long-path prefix, and on Windows in lower case.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_env = "ohos")))]
 fn plain(path: &Path) -> String {
     let text = path.to_string_lossy();
     let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
@@ -123,7 +132,7 @@ fn in_trash(id: &Path) -> (PathBuf, Option<PathBuf>) {
 
 /// The file in the freedesktop trash of the item `id` (its `info/<name>.trashinfo` note): the
 /// trash's `files/<name>`, and the note.
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(all(not(windows), not(target_os = "macos"), not(target_env = "ohos")))]
 fn in_trash(id: &Path) -> (PathBuf, Option<PathBuf>) {
     let at = match (id.parent().and_then(Path::parent), id.file_stem()) {
         (Some(trash), Some(name)) => trash.join("files").join(name),

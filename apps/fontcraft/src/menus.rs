@@ -23,6 +23,8 @@ use crate::words::LibraryWords;
 pub struct Menus {
     i18n: Arc<I18n>,
     lang: Lang,
+    brand_name: &'static str,
+    has_revealer: bool,
     built: Option<Built>,
     /// The language changed since the menus were built: their labels are built again.
     relabel: bool,
@@ -39,9 +41,9 @@ struct Built {
 }
 
 impl Menus {
-    /// Menus whose layout labels (`Quit {app}`, `Preferences…`) come from `i18n` in `lang`.
-    pub fn new(i18n: Arc<I18n>, lang: Lang) -> Self {
-        Menus { i18n, lang, built: None, relabel: false }
+    /// Menus labelled with `brand_name` (`About {brand_name}`, `Quit {brand_name}`).
+    pub fn new_branded(i18n: Arc<I18n>, lang: Lang, brand_name: &'static str, has_revealer: bool) -> Self {
+        Menus { i18n, lang, brand_name, has_revealer, built: None, relabel: false }
     }
 
     /// Labels the menus in `lang` from the next pass on.
@@ -58,11 +60,13 @@ impl Menus {
         let i18n = Arc::clone(&self.i18n);
         let lang = self.lang;
         let label = move |english: &'static str| i18n.t(lang, english).to_owned();
-        let options = LayoutOptions::new(crate::NAME).label(&label);
+        let options = LayoutOptions::new(self.brand_name).label(&label);
         let target = Target::of_shell(Env::of(ui).view().shell());
+        let brand_name = self.brand_name;
+        let has_revealer = self.has_revealer;
         let fresh = || {
             let env = Env::of(ui);
-            model(ctx, &env.words::<LibraryWords>(), Some(language.submenu(&env.words::<LanguageLabels>())))
+            model(ctx, &env.words::<LibraryWords>(), Some(language.submenu(&env.words::<LanguageLabels>())), brand_name, has_revealer)
         };
         if std::mem::take(&mut self.relabel)
             && let Some(built) = &mut self.built
@@ -124,7 +128,7 @@ fn state(ctx: &Context, command: &CommandRef) -> ItemState {
 
 /// The app's menus, with the `language` submenu when there is one. The layouts move About,
 /// Settings, Language and Quit where the platform keeps them.
-fn model(ctx: &Context, words: &LibraryWords, language: Option<Node>) -> MenuBar {
+fn model(ctx: &Context, words: &LibraryWords, language: Option<Node>, brand_name: &str, has_revealer: bool) -> MenuBar {
     let item = |command: CommandRef| -> Node {
         let label = commands::resolve(ctx, command.clone()).label.to_string();
         Item::new(command, label).into()
@@ -134,14 +138,27 @@ fn model(ctx: &Context, words: &LibraryWords, language: Option<Node>) -> MenuBar
         Node::Item(it) => it.role(role).into(),
         other => other,
     };
+    let about_item = {
+        let command: CommandRef = LibraryCommand::About.into();
+        let resolved = commands::resolve(ctx, command.clone()).label.to_string();
+        let label = if brand_name != crate::NAME && resolved.contains(crate::NAME) {
+            resolved.replace(crate::NAME, brand_name)
+        } else if brand_name != crate::NAME {
+            format!("About {brand_name}")
+        } else {
+            resolved
+        };
+        Node::Item(Item::new(command, label).role(ItemRole::About))
+    };
     let kind = |command: LibraryCommand, radio: bool| match library(command) {
         Node::Item(it) if radio => it.radio(false).into(),
         Node::Item(it) => it.check(false).into(),
         other => other,
     };
     // macOS keeps Settings in the app menu, where the layout moves the item tagged with its role;
-    // Windows and Linux list it in File, before Quit.
+    // Windows, Linux and HarmonyOS list it in File, before Quit.
     let mac = cfg!(target_os = "macos");
+    let ohos = cfg!(target_env = "ohos");
     let mut file = vec![
         library(LibraryCommand::AddFolder),
         library(LibraryCommand::ImportFonts),
@@ -163,14 +180,11 @@ fn model(ctx: &Context, words: &LibraryWords, language: Option<Node>) -> MenuBar
         file.push(Node::Separator);
     }
     file.push(tagged(QuitCommand::Quit.into(), ItemRole::Quit));
-    let mut edit = vec![
-        library(LibraryCommand::CopyFamilyName),
-        Node::Separator,
-        item(EditCommands::Undo.into()),
-        item(EditCommands::Redo.into()),
-        library(LibraryCommand::UndoTrash),
-        Node::Separator,
-    ];
+    let mut edit = vec![library(LibraryCommand::CopyFamilyName), Node::Separator, item(EditCommands::Undo.into()), item(EditCommands::Redo.into())];
+    if !ohos {
+        edit.push(library(LibraryCommand::UndoTrash));
+    }
+    edit.push(Node::Separator);
     edit.extend([EditCommands::Cut, EditCommands::Copy, EditCommands::Paste, EditCommands::SelectAll].map(|command| item(command.into())));
     edit.extend([Node::Separator, library(LibraryCommand::Find), library(LibraryCommand::ClearSearch), library(LibraryCommand::RenamePlace)]);
     if mac {
@@ -194,14 +208,18 @@ fn model(ctx: &Context, words: &LibraryWords, language: Option<Node>) -> MenuBar
         library(LibraryCommand::ResetPreview),
         kind(LibraryCommand::SwapColours, false),
     ];
-    let fonts = vec![
+    let mut fonts = vec![
         library(LibraryCommand::BrowseFreeFonts),
         Node::Separator,
         library(LibraryCommand::Activate),
         library(LibraryCommand::Deactivate),
         library(LibraryCommand::ToggleFavourite),
         library(LibraryCommand::CompareFamilies),
-        library(LibraryCommand::RevealFile),
+    ];
+    if has_revealer {
+        fonts.push(library(LibraryCommand::RevealFile));
+    }
+    fonts.extend([
         Node::Separator,
         library(LibraryCommand::DeactivateAll),
         Node::Separator,
@@ -209,12 +227,11 @@ fn model(ctx: &Context, words: &LibraryWords, language: Option<Node>) -> MenuBar
         library(LibraryCommand::ForgetMissing),
         library(LibraryCommand::ResolveDuplicates),
         library(LibraryCommand::ShowDuplicateFiles),
-        Node::Separator,
-        library(LibraryCommand::MoveToTrash),
-        Node::Separator,
-        library(LibraryCommand::CleanFontCaches),
-    ];
-    let help = vec![library(LibraryCommand::KeyboardShortcuts), tagged(LibraryCommand::About.into(), ItemRole::About)];
+    ]);
+    if !ohos {
+        fonts.extend([Node::Separator, library(LibraryCommand::MoveToTrash), Node::Separator, library(LibraryCommand::CleanFontCaches)]);
+    }
+    let help = vec![library(LibraryCommand::KeyboardShortcuts), about_item];
     MenuBar::new(vec![
         Menu::new(words.file_menu.as_str(), file).english("File").role(MenuRole::File),
         Menu::new(words.edit_menu.as_str(), edit).english("Edit").role(MenuRole::Edit),
@@ -239,7 +256,7 @@ pub(crate) fn paths(ctx: &Context, words: &LibraryWords) -> Vec<(CommandRef, Vec
         }
     }
     let mut paths = Vec::new();
-    for menu in model(ctx, words, None).menus {
+    for menu in model(ctx, words, None, crate::NAME, !cfg!(target_env = "ohos")).menus {
         walk(&menu.children, &[menu.title], &mut paths);
     }
     paths

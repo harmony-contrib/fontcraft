@@ -20,6 +20,8 @@ use craft::ui::contract::{Animate as _, Gap, NoValue, Outcome, Props as _, Show 
 use craft::ui::dialog::Prompt;
 use craft::ui::display::Divider;
 use craft::ui::fonts::{EmbeddedFace, I18nScripts, UiFonts};
+#[cfg(target_env = "ohos")]
+use craft::ui::fonts::{FontCandidates, SystemCandidates, SystemFonts};
 use craft::ui::layout_components::{Grid, Stack};
 use craft::ui::runtime::commands::{CommandSet as _, CommandState, Commands as _};
 use craft::ui::runtime::env::{Env, Label};
@@ -40,7 +42,84 @@ use craft::font_manager::axes::AxisValues;
 /// (craft-fonts' faces the app embeds with craft-fonts-build, or none) and the system's fonts for every other
 /// character. A host with its own fonts doesn't call it. The interface direction is the app's `RootEnv::direction`.
 pub fn install_interface_fonts(ctx: &Context, language: &str, craft_faces: &[EmbeddedFace]) {
-    UiFonts::new(&I18nScripts).languages(LANGUAGES).ui_language(language).craft_faces(craft_faces).install(ctx);
+    ui_fonts(language, craft_faces).install(ctx);
+}
+
+/// Builds the interface [`UiFonts`] configuration for `language` and `craft_faces`.
+///
+/// On HarmonyOS (`target_env = "ohos"`), disables fontconfig-based desktop probing and registers
+/// [`HarmonyFonts`] so `/system/fonts/HarmonyOS_Sans_SC.ttf` (and regional/script fallbacks under
+/// `/system/fonts`) load cleanly on demand without CJK tofu boxes.
+pub(crate) fn ui_fonts<'a>(language: &'a str, craft_faces: &'a [EmbeddedFace]) -> UiFonts<'a> {
+    let fonts = UiFonts::new(&I18nScripts).languages(LANGUAGES).ui_language(language).craft_faces(craft_faces);
+    #[cfg(target_env = "ohos")]
+    let fonts = fonts.system_fonts(SystemFonts::Off).on_demand(Arc::new(HarmonyFonts));
+    fonts
+}
+
+/// Priority HarmonyOS system font paths for a given ISO 15924 `script` and Han region preference.
+/// Kept target-independent so host unit tests can verify CJK ordering.
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn ohos_candidate_paths(script: &str, han: Option<craft::i18n::Han>) -> Vec<PathBuf> {
+    const SC: &str = "/system/fonts/HarmonyOS_Sans_SC.ttf";
+    const TC: &str = "/system/fonts/HarmonyOS_Sans_TC.ttf";
+    const SANS: &str = "/system/fonts/HarmonyOS_Sans.ttf";
+    const NOTO_CJK: &str = "/system/fonts/NotoSansCJK-Regular.ttc";
+    const EMOJI: &str = "/system/fonts/HMOSColorEmojiCompat.ttf";
+    const ARABIC: &str = "/system/fonts/HarmonyOS_Sans_Naskh_Arabic.ttf";
+
+    let mut files = Vec::new();
+    if matches!(script, "Hani" | "Hira" | "Kana" | "Bopo" | "Hang") {
+        let traditional = matches!(han, Some(craft::i18n::Han::Traditional | craft::i18n::Han::HongKong));
+        let ordered = if traditional { [TC, SC, NOTO_CJK] } else { [SC, TC, NOTO_CJK] };
+        files.extend(ordered.into_iter().map(PathBuf::from));
+    } else if script == "Arab" {
+        files.push(PathBuf::from(ARABIC));
+    } else if script == "Zsye" {
+        files.push(PathBuf::from(EMOJI));
+    }
+    files.push(PathBuf::from(SANS));
+    if !matches!(script, "Hani" | "Hira" | "Kana" | "Bopo" | "Hang") {
+        files.push(PathBuf::from(SC));
+    }
+    files
+}
+
+/// On-demand system font candidates for HarmonyOS (`/system/fonts`).
+///
+/// Avoids desktop `fontconfig` (`fc-list`) probing while ensuring CJK UI text and multi-script
+/// language names render cleanly using `HarmonyOS_Sans_SC.ttf` and sibling `/system/fonts` files.
+#[cfg(target_env = "ohos")]
+struct HarmonyFonts;
+
+#[cfg(target_env = "ohos")]
+impl FontCandidates for HarmonyFonts {
+    fn files(&self, script: &str, han: Option<craft::i18n::Han>) -> Vec<PathBuf> {
+        let mut files = ohos_candidate_paths(script, han);
+        if let Ok(entries) = std::fs::read_dir("/system/fonts") {
+            let mut extras: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file() && craft::font_catalog::is_font_file(path) && !files.contains(path))
+                .collect();
+            extras.sort();
+            files.extend(extras);
+        }
+        files.retain(|path| path.is_file());
+        files
+    }
+
+    fn covers(&self, data: &[u8], c: char) -> Option<u32> {
+        SystemCandidates.covers(data, c)
+    }
+
+    fn pending(&self) -> bool {
+        false
+    }
+
+    fn wake_when_ready(&self, wake: Wake) {
+        wake.wake();
+    }
 }
 
 /// The width of the filters column, whatever the list beside it shows.

@@ -2,42 +2,20 @@
 // No console window behind the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! FontCraft: the fonts the Craft App Suite's apps can use, and the font collections to
-//! add to the suite's font store.
+//! Desktop entry point for FontCraft. Embedders (such as HarmonyOS abilities) use the
+//! `fontcraft` library target directly.
 
-mod app;
-mod filter_rows;
-mod fonts;
-mod language;
-mod library;
-mod look;
-mod menus;
-mod prefs;
-mod remote;
-mod settings;
-mod shortcuts;
-mod startup;
-mod words;
-
+#[cfg(not(target_env = "ohos"))]
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
 
-use craft::behavior::placement::Defaults;
-use craft::ui::shell::app::{AppSpec, run};
-use craft::window::restore::Store;
-
-/// The Wayland app id and the name eframe keeps the app under.
-const APP_ID: &str = "ai.storyteller.fontcraft";
-/// The window and Dock icon (assets/app-icon/README.md): macOS gets the tile on Apple's grid.
-#[cfg(target_os = "macos")]
-const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/fontcraft-macos-512.png");
-#[cfg(not(target_os = "macos"))]
-const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.fontcraft.png");
-
-/// The product name, in the window title.
-const NAME: &str = "FontCraft";
-
+#[cfg(not(target_env = "ohos"))]
 fn main() -> ExitCode {
+    use std::sync::{Arc, Mutex};
+
+    use craft::behavior::placement::Defaults;
+    use craft::ui::shell::app::{AppSpec, run};
+    use craft::window::restore::Store;
+
     // The launcher reads the installed version from this line.
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("fontcraft {}", env!("CARGO_PKG_VERSION"));
@@ -47,9 +25,12 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--deactivate-all") {
         return deactivate_all();
     }
-    let placement = Arc::new(Mutex::new(Store::open(prefs::SETTINGS_ID)));
-    let spec = AppSpec::new(APP_ID, NAME, Defaults::new([1180.0, 760.0], [720.0, 480.0])).placement(placement).icon(APP_ICON_PNG);
-    match run(spec, app::FontCraft::new) {
+    let placement = Arc::new(Mutex::new(Store::open(fontcraft::SETTINGS_ID)));
+    let mut spec = AppSpec::new(fontcraft::APP_ID, fontcraft::NAME, Defaults::new([1180.0, 760.0], [720.0, 480.0])).placement(placement);
+    if !fontcraft::APP_ICON_PNG.is_empty() {
+        spec = spec.icon(fontcraft::APP_ICON_PNG);
+    }
+    match run(spec, fontcraft::FontCraft::new) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("fontcraft: {e}");
@@ -58,12 +39,18 @@ fn main() -> ExitCode {
     }
 }
 
+/// OpenHarmony builds embed the `fontcraft` library inside an Ability; this binary stub keeps
+/// workspace-wide `cargo check --target aarch64-unknown-linux-ohos` compiling cleanly.
+#[cfg(target_env = "ohos")]
+fn main() {}
+
 /// `--deactivate-all`: deactivates every font the app activated, without a window, for
 /// uninstallers. Fails while the app runs.
+#[cfg(not(target_env = "ohos"))]
 fn deactivate_all() -> ExitCode {
-    let data = match prefs::data_place() {
-        prefs::DataPlace::Nowhere => None,
-        prefs::DataPlace::At { .. } => craft::settings::paths::data_dir(prefs::SETTINGS_ID),
+    let data = match fontcraft::prefs::data_place() {
+        fontcraft::prefs::DataPlace::Nowhere => None,
+        fontcraft::prefs::DataPlace::At { .. } => craft::settings::paths::data_dir(fontcraft::SETTINGS_ID),
     };
     let Some(dir) = data.map(|d| d.join(craft_font_activation::FOLDER)).filter(|d| d.is_dir()) else {
         println!("fontcraft: no fonts are active");
@@ -77,18 +64,6 @@ fn deactivate_all() -> ExitCode {
         Err(e) => {
             eprintln!("fontcraft: fonts could not be deactivated: {e}");
             ExitCode::FAILURE
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    /// Two egui revisions in one build give two incompatible `Ui` types, and `[patch]` applies only
-    /// at the workspace root, so the patches here must follow craft-libs' pins.
-    #[test]
-    fn egui_and_winit_come_from_the_forks_craft_libs_pins() {
-        if let Err(e) = craft::egui_fork::check_lockfile(include_str!("../../../Cargo.lock")) {
-            panic!("Cargo.lock: {e}");
         }
     }
 }

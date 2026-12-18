@@ -23,13 +23,13 @@ pub enum System {
 
 impl System {
     /// The running system, or `None` where the app can't register itself: inside a Flatpak
-    /// sandbox, whose autostart goes through a portal, and on other systems.
+    /// or HarmonyOS sandbox, whose autostart is not managed via desktop files, and on other systems.
     pub fn this() -> Option<System> {
         if cfg!(target_os = "macos") {
             Some(System::Mac)
         } else if cfg!(windows) {
             Some(System::Windows)
-        } else if cfg!(unix) && std::env::var_os("FLATPAK_ID").is_none() {
+        } else if cfg!(all(unix, not(target_env = "ohos"))) && std::env::var_os("FLATPAK_ID").is_none() {
             Some(System::FreeDesktop)
         } else {
             None

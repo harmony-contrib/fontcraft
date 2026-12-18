@@ -136,6 +136,7 @@ impl AdminCache {
             Os::Mac => &[AdminCache::MacDatabase],
             Os::Windows => &[AdminCache::WindowsService],
             Os::Linux => &[AdminCache::SystemFontconfig],
+            Os::Ohos => &[],
         }
     }
 
@@ -154,10 +155,13 @@ pub enum Os {
     Windows,
     Mac,
     Linux,
+    Ohos,
 }
 
 impl Os {
-    const THIS: Os = if cfg!(windows) {
+    const THIS: Os = if cfg!(target_env = "ohos") {
+        Os::Ohos
+    } else if cfg!(windows) {
         Os::Windows
     } else if cfg!(target_os = "macos") {
         Os::Mac
@@ -513,12 +517,19 @@ fn size_of(path: &Path) -> u64 {
 }
 
 /// The lower-case names of the programs running now, read from the system's process list in
-/// this process.
+/// this process. On HarmonyOS, sandboxed apps do not enumerate host processes.
 fn running_processes() -> Vec<String> {
-    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
-    let mut system = System::new();
-    system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-    system.processes().values().map(|process| process.name().to_string_lossy().to_lowercase()).collect()
+    #[cfg(not(target_env = "ohos"))]
+    {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+        let mut system = System::new();
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        system.processes().values().map(|process| process.name().to_string_lossy().to_lowercase()).collect()
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        Vec::new()
+    }
 }
 
 /// What a clean did: the apps with a cache moved, and each path that stayed with the reason.

@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ledger::path_text;
 
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android", target_env = "ohos"))))]
 mod linux;
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android", target_env = "ohos"))))]
 pub use linux::Linux;
 
 #[cfg(target_os = "macos")]
@@ -136,8 +136,10 @@ pub fn for_this_system() -> Box<dyn OsFonts> {
     let os: Box<dyn OsFonts> = Box::new(Windows::new());
     #[cfg(target_os = "macos")]
     let os: Box<dyn OsFonts> = Box::new(MacOs::new());
-    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android", target_env = "ohos"))))]
     let os: Box<dyn OsFonts> = Box::new(Linux::from_process());
+    #[cfg(target_env = "ohos")]
+    let os: Box<dyn OsFonts> = Box::new(Ohos);
     #[cfg(not(any(windows, unix)))]
     let os: Box<dyn OsFonts> = Box::new(Disabled);
     #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -206,5 +208,59 @@ impl OsFonts for Disabled {
 
     fn check_supported(&self) -> Result<(), String> {
         Err(DISABLED.into())
+    }
+}
+
+/// The backend for HarmonyOS (OpenHarmony) app sandboxes: system-wide font activation is
+/// unavailable because sandboxed apps cannot install system-wide fontconfig links, so fonts
+/// stay managed in the in-app library.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ohos;
+
+/// Friendly explanation returned by [`Ohos`] when system-wide activation is queried or attempted.
+pub const OHOS_UNSUPPORTED: &str =
+    "system-wide font activation is not available in HarmonyOS app sandboxes; fonts stay managed in your in-app library";
+
+impl OsFonts for Ohos {
+    fn artifact(&self, _job: &FileJob) -> Result<Artifact, OsError> {
+        Err(OsError::Unsupported(OHOS_UNSUPPORTED.into()))
+    }
+
+    fn register(&self, jobs: &[FileJob]) -> Vec<Result<Artifact, OsError>> {
+        jobs.iter().map(|_| Err(OsError::Unsupported(OHOS_UNSUPPORTED.into()))).collect()
+    }
+
+    // Keep any existing ledger entries intact by reporting Unsupported rather than Ok.
+    fn unregister(&self, artifacts: &[Artifact]) -> Vec<Result<(), OsError>> {
+        artifacts.iter().map(|_| Err(OsError::Unsupported(OHOS_UNSUPPORTED.into()))).collect()
+    }
+
+    fn is_registered(&self, _artifact: &Artifact) -> bool {
+        false
+    }
+
+    fn refresh(&self) {}
+
+    fn check_supported(&self) -> Result<(), String> {
+        Err(OHOS_UNSUPPORTED.into())
+    }
+}
+
+#[cfg(test)]
+mod ohos_tests {
+    use super::{Artifact, FileJob, OHOS_UNSUPPORTED, Ohos, OsError, OsFonts};
+    use std::path::PathBuf;
+
+    #[test]
+    fn ohos_backend_reports_clear_unsupported_reason_without_io() {
+        let backend = Ohos;
+        assert_eq!(backend.check_supported(), Err(OHOS_UNSUPPORTED.to_owned()));
+        let job = FileJob { path: PathBuf::from("/sandbox/fonts/Sample.ttf"), sha256: "00".repeat(32), full_names: vec!["Sample".into()] };
+        assert_eq!(backend.artifact(&job), Err(OsError::Unsupported(OHOS_UNSUPPORTED.to_owned())));
+        assert_eq!(backend.register(&[job]), vec![Err(OsError::Unsupported(OHOS_UNSUPPORTED.to_owned()))]);
+        let artifact = Artifact::Session { url: PathBuf::from("/sandbox/fonts/Sample.ttf") };
+        assert!(!backend.is_registered(&artifact));
+        assert_eq!(backend.unregister(&[artifact]), vec![Err(OsError::Unsupported(OHOS_UNSUPPORTED.to_owned()))]);
+        backend.refresh();
     }
 }
