@@ -39,6 +39,9 @@ impl Hints {
     /// Reports go to `send`; with [`WatchMode::Poll`], or where the system can't watch, there are
     /// none.
     pub(crate) fn new(mode: WatchMode, send: impl Fn(Hint) + Send + 'static) -> Hints {
+        // OpenHarmony apps get no usable inotify (the watcher fails or reports noise), so the
+        // poll alone looks for changes there.
+        let mode = if cfg!(target_env = "ohos") { WatchMode::Poll } else { mode };
         let watcher = match mode {
             WatchMode::Poll => None,
             WatchMode::Events => notify::recommended_watcher(move |event: notify::Result<Event>| {

@@ -53,7 +53,7 @@ const SAVE_RETRY: Duration = Duration::from_secs(60);
 const RESTAMP_EVERY: u32 = 10;
 /// How long dropping the service waits for the worker; a worker stuck on an unresponsive drive is
 /// left behind after that.
-const STOP_WAIT: Duration = Duration::from_secs(3);
+const STOP_WAIT: Duration = Duration::from_secs(if cfg!(target_env = "ohos") { 1 } else { 3 });
 
 /// The last generation published by any library in this process: generations never repeat, so
 /// results kept from an earlier library are never taken for the current one's.
@@ -90,7 +90,7 @@ impl Default for Options {
     fn default() -> Options {
         Options {
             cache: None,
-            watch: WatchMode::Events,
+            watch: if cfg!(target_env = "ohos") { WatchMode::Poll } else { WatchMode::Events },
             poll_every: Duration::from_secs(30),
             debounce: Duration::from_millis(300),
             save_after: Duration::from_secs(5),
